@@ -3882,7 +3882,7 @@ function parsearGastosCierre(cuerpo, totalGastos){
   }
   return items;
 }
-const DIAS_RECONCILIAR_CIERRE=60;
+const GASTOS_CIERRE_DESDE='2026-12-17'; // los gastos se toman del mail de cierre desde este día; los anteriores no se tocan
 const EQUIPO_SUMA=false; // los gastos ya NO se toman de la app del equipo: se toman del mail de cierre
 function normNombreGasto(t){return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
 function nombresParecidos(a,b){a=normNombreGasto(a);b=normNombreGasto(b);return !!a&&!!b&&(a.includes(b)||b.includes(a));}
@@ -3974,8 +3974,8 @@ window.importarDesdeSheetsUI = async function(){
       }
     });
 
-    // Gastos: el mail de cierre es la fuente (mediodía + noche). Se revisan los últimos 60 días.
-    const corte = fechaLimiteISO(DIAS_RECONCILIAR_CIERRE);
+    // Gastos: el mail de cierre es la fuente (mediodía + noche), solo desde GASTOS_CIERRE_DESDE.
+    const corte = GASTOS_CIERRE_DESDE;
     Object.keys(_cierresDelDia).forEach(f => {
       if(f < corte) return;
       const d = h.find(x => x.fecha === f);
