@@ -1334,7 +1334,7 @@ function initListeners(){
       // Esto evita crear entradas incorrectas cuando los inputs tienen datos precargados de otro día
       if(document.getElementById('fecha').value===hoyISO()){
         const entradaHoy=_historial.find(d=>d.fecha===hoyISO());
-        if(entradaHoy&&(entradaHoy.vm>0||entradaHoy.vn>0)) autoGuardar();
+        if(EQUIPO_SUMA&&entradaHoy&&(entradaHoy.vm>0||entradaHoy.vn>0)) autoGuardar();
       }
     }
   });
@@ -1951,8 +1951,8 @@ function renderGastosEquipoHoy(){
   const total=gastos.reduce((a,g)=>a+g.monto,0);
   el.innerHTML=`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-      <span style="font-size:13px;color:#888;">${gastos.length} gastos del equipo hoy</span>
-      <span style="font-size:15px;font-weight:700;color:#a32d2d;">-${fmt(total)}</span>
+      <span style="font-size:13px;color:#888;">${gastos.length} gastos cargados en la app del equipo${EQUIPO_SUMA?' hoy':' · NO suman: los gastos se toman del cierre'}</span>
+      <span style="font-size:15px;font-weight:700;color:${EQUIPO_SUMA?'#a32d2d':'#999'};">${EQUIPO_SUMA?'-':''}${fmt(total)}</span>
     </div>
     ${gastos.map(g=>`<div class="gitem">
       <span style="font-size:18px;">${g.emoji||'📋'}</span>
@@ -2101,7 +2101,7 @@ function recalc(){
   const vn=parseTurno('v-nc');
   const total=vm+vn,fc=fcHoy()/100,fd=fijoDia();
   const hoy=hoyISO();
-  const gvEquipo=_gastosEquipo.filter(g=>g.fecha===hoy).reduce((a,g)=>a+g.monto,0);
+  const gvEquipo=!EQUIPO_SUMA?0:_gastosEquipo.filter(g=>g.fecha===hoy).reduce((a,g)=>a+g.monto,0);
   const gvTotal=gastosVar.reduce((a,g)=>a+g.m,0)+gvEquipo;
 
   // Mostrar valor formateado y food cost bajo cada turno
@@ -2199,14 +2199,14 @@ function recalc(){
 function autoGuardar(){
   const vm=parseTurno('v-md');
   const vn=parseTurno('v-nc');
-  if(!vm&&!vn&&!gastosVar.length&&!_gastosEquipo.filter(g=>g.fecha===document.getElementById('fecha').value).length) return;
+  if(!vm&&!vn&&!gastosVar.length&&!(EQUIPO_SUMA&&_gastosEquipo.filter(g=>g.fecha===document.getElementById('fecha').value).length)) return;
   const total=vm+vn,fc=fcHoy()/100,fd=fijoDia();
   const fecha=document.getElementById('fecha').value;
   // Gastos propios
   const gvPropio=gastosVar.reduce((a,g)=>a+g.m,0);
   const gvSnap=[...gastosVar];
   // Gastos del equipo del mismo día
-  const equipoDelDia=_gastosEquipo.filter(g=>g.fecha===fecha);
+  const equipoDelDia=EQUIPO_SUMA?_gastosEquipo.filter(g=>g.fecha===fecha):[];
   const previoDia=_historial.find(d=>d.fecha===fecha);
   // si los gastos del equipo de ese día ya se limpiaron, se conserva el total que tenía guardado
   const gvEquipo=equipoDelDia.length?equipoDelDia.reduce((a,g)=>a+g.monto,0):((previoDia&&previoDia.gvEquipo)||0);
@@ -2472,7 +2472,10 @@ function renderHist(){
   }
   el.innerHTML=hLista.map(d=>{
     const cls=d.gan>0?'g':d.gan<0?'r':'a';
-    const gvTxt=d.gvSnap&&d.gvSnap.length?'<p class="hgv">Gastos: '+d.gvSnap.map(g=>g.n+' '+fmt(g.m)).join(' · ')+'</p>':'';
+    const eqDia=(Number(d.gvEquipo)>0)?(_gastosEquipo||[]).filter(g=>g.fecha===d.fecha):[];
+    const eqTxt=Number(d.gvEquipo)>0?(eqDia.length?eqDia.map(g=>'👥 '+(g.desc||g.cat||'Equipo')+' '+fmt(g.monto)):['👥 Equipo '+fmt(d.gvEquipo)]):[];
+    const gvPartes=[...(d.gvSnap||[]).map(g=>g.n+' '+fmt(g.m)),...eqTxt];
+    const gvTxt=gvPartes.length?'<p class="hgv">Gastos: '+gvPartes.join(' · ')+'</p>':'';
     const parcialBadge=d.parcial?'<span style="font-size:10px;padding:2px 6px;border-radius:99px;background:#fffbf0;color:#b8860b;font-weight:600;margin-left:6px;">⏳ Parcial</span>':'';
     return `<div class="htrow"><div style="display:flex;justify-content:space-between;align-items:center;"><p class="hdate">${formatFecha(d.fecha)}${parcialBadge}</p><button class="del-btn" onclick="delDia('${d.fecha}')">✕</button></div>
       <div class="hvals"><div><p class="htotal">${fmt(d.total)}</p><p class="hdetail">☀ ${fmt(d.vm)} · 🌙 ${d.vn>0?fmt(d.vn):'<span style="color:#b8860b;">pendiente</span>'}</p>${gvTxt}</div>
@@ -3850,7 +3853,65 @@ function parsearCierre(cuerpo, fecha){
   const gastosMatch = cuerpo.match(/Gastos \/ Anulaciones:\s*\$([\d\.]+),\d+/);
   const gastos = gastosMatch ? parseFloat(gastosMatch[1].replace(/\./g,'')) : 0;
 
-  return { fecha: fechaCierre, turno, ventas, mostrador, delivery, gastos };
+  return { fecha: fechaCierre, turno, ventas, mostrador, delivery, gastos, detalle: parsearGastosCierre(cuerpo, gastos) };
+}
+
+// El mail de cierre trae el detalle en "GASTOS REALIZADOS" (ej: "VARIOS: HIELO $14.000,00").
+// Se arma un renglón por gasto para que en la app se vea qué fue cada uno.
+function capPrimera(t){t=String(t||'').trim();return t.charAt(0).toUpperCase()+t.slice(1);}
+function parsearGastosCierre(cuerpo, totalGastos){
+  const sec=(cuerpo.match(/GASTOS REALIZADOS\s*\n([\s\S]*?)TOTAL DE GASTOS/)||[])[1]||'';
+  const items=[];
+  sec.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{
+    if(/anulado/i.test(l)) return;
+    const m=l.match(/^([^:]+):\s*(.*?)\s*\$([\d\.]+),\d+\s*$/);
+    if(!m) return;
+    const cat=m[1].trim(), desc=m[2].trim(), monto=parseFloat(m[3].replace(/\./g,''))||0;
+    if(!monto) return;
+    const catNorm=cat.toUpperCase();
+    const simple=['MATERIA PRIMA','VARIOS','PAGO DIARIO','ADELANTOS'].includes(catNorm);
+    const descL=(desc&&desc===desc.toUpperCase())?desc.toLowerCase():desc;
+    const n=descL?(simple?capPrimera(descL):capPrimera(cat.toLowerCase())+': '+descL):capPrimera(cat.toLowerCase());
+    items.push({n, m:monto, cat:capPrimera(cat.toLowerCase()), origen:'cierre'});
+  });
+  const suma=items.reduce((a,g)=>a+g.m,0);
+  if(totalGastos>0&&suma!==totalGastos){
+    // si el detalle no coincide con el total del cierre, se agrega la diferencia para no perder plata
+    if(suma<totalGastos) items.push({n:'Otros gastos del cierre', m:totalGastos-suma, cat:'Cierre', origen:'cierre'});
+    else return totalGastos>0?[{n:'Gastos cierre', m:totalGastos, origen:'cierre'}]:[];
+  }
+  return items;
+}
+const DIAS_RECONCILIAR_CIERRE=60;
+const EQUIPO_SUMA=false; // los gastos ya NO se toman de la app del equipo: se toman del mail de cierre
+function normNombreGasto(t){return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
+function nombresParecidos(a,b){a=normNombreGasto(a);b=normNombreGasto(b);return !!a&&!!b&&(a.includes(b)||b.includes(a));}
+// Deja los gastos del día igual a lo que dicen los mails de cierre (todos los turnos).
+// Lo que se cargó a mano y es el mismo gasto (mismo monto y nombre parecido) se respeta y no se duplica.
+function reconciliarGastosCierre(d, mails){
+  const nuevos=mails.flatMap(m=>(m.detalle&&m.detalle.length)?m.detalle:(m.gastos>0?[{n:'Gastos cierre',m:m.gastos,origen:'cierre'}]:[]));
+  const totalMail=nuevos.reduce((a,g)=>a+g.m,0);
+  const antes=JSON.stringify([d.gvSnap,d.gvEquipo,d.gv]);
+  const propios=(d.gvSnap||[]).filter(g=>!(g.origen==='cierre'||(g.n==='Gastos cierre'&&!g.fotoId)));
+  const usados=new Set(), agregar=[];
+  nuevos.forEach(it=>{
+    const k=propios.findIndex((g,i)=>!usados.has(i)&&Number(g.m)===it.m&&nombresParecidos(g.n,it.n));
+    if(k>=0) usados.add(k); else agregar.push(it);
+  });
+  d.gvSnap=[...propios,...itemsCierreConId(agregar)];
+  if(totalMail>0) d.gvEquipo=0; // lo que habían cargado en la app del equipo ya está en el mail
+  d.gv=d.gvSnap.reduce((a,g)=>a+(Number(g.m)||0),0)+(Number(d.gvEquipo)||0);
+  const fc=fcMes(String(d.fecha||'').slice(0,7))/100, fd=fijoDia();
+  d.total=(d.vm||0)+(d.vn||0);
+  const parcial=d.vm>0&&!(d.vn>0);
+  d.gan=parcial?Math.round(d.total-d.total*fc-d.gv):Math.round(d.total-d.total*fc-fd-d.gv);
+  d.margen=d.total>0?(d.gan/d.total*100).toFixed(1):'0.0';
+  d.parcial=parcial;
+  return antes!==JSON.stringify([d.gvSnap,d.gvEquipo,d.gv]);
+}
+let _idCierre=0;
+function itemsCierreConId(detalle){
+  return (detalle||[]).map(g=>({...g,id:Date.now()+(++_idCierre)}));
 }
 
 window.importarDesdeSheetsUI = async function(){
@@ -3864,8 +3925,15 @@ window.importarDesdeSheetsUI = async function(){
 
     if(!rows || rows.length === 0){ toast('No hay datos en la planilla'); return; }
 
-    let importados = 0;
+    let importados = 0, actualizados = 0;
     const h = getHistorial();
+    // Primero se leen todos los mails y se agrupan por día (mediodía y noche)
+    const _cierresDelDia = {};
+    rows.forEach(row => {
+      if(!row.c || !row.c[1] || !row.c[1].v) return;
+      const dd = parsearCierre(row.c[1].v, row.c[0] ? row.c[0].v : '');
+      if(dd && dd.ventas) (_cierresDelDia[dd.fecha] = _cierresDelDia[dd.fecha] || []).push(dd);
+    });
 
     rows.forEach(row => {
       if(!row.c || !row.c[1] || !row.c[1].v) return;
@@ -3901,14 +3969,21 @@ window.importarDesdeSheetsUI = async function(){
           ? Math.round(total - total*fc)
           : Math.round(total - total*fc - fd);
         const margen = total > 0 ? (gan/total*100).toFixed(1) : '0.0';
-        h.unshift({ fecha: datos.fecha, vm, vn, total, gv: datos.gastos, gvSnap: datos.gastos > 0 ? [{n:'Gastos cierre', m: datos.gastos}] : [], gan, margen, parcial });
+        h.unshift({ fecha: datos.fecha, vm, vn, total, gv: datos.gastos, gvSnap: datos.gastos > 0 ? (datos.detalle&&datos.detalle.length?itemsCierreConId(datos.detalle):[{n:'Gastos cierre', m: datos.gastos}]) : [], gan, margen, parcial });
         importados++;
       }
     });
 
+    // Gastos: el mail de cierre es la fuente (mediodía + noche). Se revisan los últimos 60 días.
+    const corte = fechaLimiteISO(DIAS_RECONCILIAR_CIERRE);
+    Object.keys(_cierresDelDia).forEach(f => {
+      if(f < corte) return;
+      const d = h.find(x => x.fecha === f);
+      if(d && reconciliarGastosCierre(d, _cierresDelDia[f])) actualizados++;
+    });
     h.sort((a,b) => b.fecha.localeCompare(a.fecha));
     saveHistorial(h);
-    toast(`✓ ${importados} días importados correctamente`);
+    toast(`✓ ${importados} días nuevos`+(actualizados?` · gastos actualizados en ${actualizados} días`:''));
     setTimeout(() => goScreen('historial'), 800);
   } catch(e) {
     console.error(e);
